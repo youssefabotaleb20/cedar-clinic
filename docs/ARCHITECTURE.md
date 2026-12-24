@@ -8,8 +8,8 @@ This document covers what the README doesn't: how a request moves through the ap
 
 Free times are computed, never stored. `Doctor.free_slots_by_day(days)` walks the doctor's `WorkingHours` for each day, stepping by `slot_minutes`, and drops slots that are already booked or in the past. It needs at most two queries however many days it covers: one for the working hours (or none when they were prefetched) and one for the booked appointments in those days.
 
-- **Doctors list (`/`).** Shows each doctor's next three free times and the three soonest appointments across all doctors, looking 21 days ahead (`LOOKAHEAD_DAYS`, capped by the booking window). Working hours are prefetched and the bookings for every listed doctor are loaded in one query, so the page costs a fixed number of queries rather than one per doctor per day.
-- **Booking page (`/doctors/<id>/`).** A three-week calendar shows how many free times each day has, and the selected day's times are grouped into morning, afternoon and evening. `available_slots(day)` is the one-day form of the same function and is used to re-check a day after a failed booking.
+- **Doctors list (`/`).** Shows each doctor's next three free times and the three soonest appointments across all doctors, looking 21 days ahead (`LOOKAHEAD_DAYS`, capped by the booking window). The dial at the top gets the same free times as JSON (`_dial_data`): up to seven doctors and the next five days that have any. Working hours are prefetched and the bookings for every listed doctor are loaded in one query, so the page costs a fixed number of queries rather than one per doctor per day.
+- **Booking page (`/doctors/<id>/`).** A three-week calendar shows how many free times each day has, and the selected day's times are grouped into morning, afternoon and evening. `available_slots(day)` is the one-day form of the same function and is used to re-check a day after a failed booking. A time that arrives in the link (`?time=`) is shown as picked only if it is still free.
 
 ### Booking a slot
 
@@ -18,9 +18,10 @@ Free times are computed, never stored. `Doctor.free_slots_by_day(days)` walks th
 3. Inside one transaction, the service:
    - checks the date is inside the booking window (`BOOKING_WINDOW_DAYS`),
    - locks the doctor row with `SELECT ... FOR UPDATE`, so concurrent bookings for the same doctor run one after another,
-   - checks the slot is still free and that the patient has no other booking at that time,
+   - checks the slot is still free and that the patient has no other booking that overlaps it (visits differ in length, so the check compares start and end),
    - inserts the appointment. If the database's unique constraint rejects it, the `IntegrityError` becomes a friendly "that time was just taken" message.
 4. The confirmation email is queued with `transaction.on_commit`, so no email is sent for a booking that rolled back.
+5. The new appointment's id goes into the session, and "My visits" uses it once to show that visit as a freshly stamped card.
 
 ### Reminders
 
@@ -36,7 +37,23 @@ The same function is triggered three ways, depending on where the app runs:
 
 ### Front desk
 
-Staff open `/staff/?date=...` for a day view with counts per status and the day's visits grouped by doctor (cancelled visits are counted but not listed). They change a visit's status with a POST to `/staff/appointments/<id>/status/`. Cancelling from here goes through `cancel_appointment(by_staff=True)`, which skips the "only future visits" rule that applies to patients.
+Staff open `/staff/?date=...` for a day view with counts per status and the day's visits grouped by doctor (cancelled visits are counted but not listed). `_day_sheet` also places each visit on a shared time axis, in percent, so the timeline is plain HTML and CSS. They change a visit's status with a POST to `/staff/appointments/<id>/status/`. Cancelling from here goes through `cancel_appointment(by_staff=True)`, which skips the "only future visits" rule that applies to patients. Only a booked visit can change status, so a second click or a stale tab never emails the patient twice.
+
+## Front end
+
+Pages are rendered by Django and work without JavaScript. Two small scripts add to them, with no framework and no build step.
+
+| File | What it does |
+|---|---|
+| `static/js/dial.js` | Draws the trunk slice as SVG and handles picking a time on it. It knows nothing about the pages. |
+| `static/js/app.js` | Connects the dial to each page, and runs the portfolio notice, the cancel dialog and one-submit-per-click. |
+| `static/css/app.css` | All styles. Colours are variables with a dark set, and nearly all motion sits in one block at the end that applies only when the visitor hasn't asked for reduced motion. |
+
+- **Reading the dial.** The face covers twelve hours from 09:00 (earlier if a doctor starts earlier). Each ring is a doctor, and a mark is as long as the visit. A pointer snaps to the nearest ring and free time, so small marks are easy to hit on a phone.
+- **Keyboard and screen readers.** The home dial is one slider: arrow keys step through the free times and Enter opens the booking. The dials on the doctor page and the cards repeat what the text and time buttons already say, so they are hidden from screen readers.
+- **Without JavaScript.** The home page shows the three soonest times as links, and the time buttons are ordinary radio inputs.
+- **Moving between pages.** Cross-document view transitions carry the doctor's name from the list to their page. Browsers without them load the page normally. The opt-in is inline in `base.html`, because the browser may check for it before `app.css` has loaded.
+- **Portfolio notice.** `base.html` holds a `<dialog>` that opens once per browser session (`sessionStorage`), and the footer says the same on every page.
 
 ## Data model
 
@@ -59,7 +76,7 @@ Specialty 1───* Doctor 1───* WorkingHours (weekday, start_time, end_
 
 - **Patients** must log in to book, and they only see and cancel their own appointments. A cancel request for someone else's appointment returns 404.
 - **Staff** (`is_staff`) get the front-desk dashboard and the Django admin, protected by `staff_member_required`.
-- All state changes are POST-only and CSRF-protected. Cookies are `Secure` when debug is off, and the app trusts `X-Forwarded-Proto` from the proxy in front of it.
+- All state changes are POST-only and CSRF-protected. Cookies are `Secure` when debug is off, sign-up follows `?next=` only to a path on this site, and the app trusts `X-Forwarded-Proto` from the proxy in front of it.
 - The cron endpoint is disabled (404) unless `CRON_SECRET` is set. When it is set, the bearer token is compared in constant time.
 - Secrets come only from environment variables. Without `DJANGO_SECRET_KEY` the app refuses to start unless debug or test mode is on.
 - Database traffic to hosted MySQL uses verified TLS (`ssl-mode=VERIFY_IDENTITY`, CA bundle from certifi).
@@ -82,6 +99,14 @@ Specialty 1───* Doctor 1───* WorkingHours (weekday, start_time, end_
 **Rejected:**
 - *A stored slot table.* Every change to working hours or visit length would need a migration of future slots, and the table would have to stay in sync with bookings.
 - *Calling `available_slots(day)` for each day.* The first version did this. The redesigned doctors list shows three weeks for every doctor, which would have meant one query per doctor per day.
+
+### A dial instead of a list of cards
+
+**Chosen:** the home page opens with every doctor's free times on one clock face, drawn as a slice of cedar. It answers the visitor's real question, which is when they can be seen and by whom, and it gives the clinic a look of its own. The rows below hold the same times as ordinary links.
+
+**Rejected:**
+- *A charting library or canvas.* The dial is a few arcs, and SVG gives crisp marks at any size and CSS animation for free.
+- *A 24-hour face.* It is unfamiliar as a clock, and half of it would always be empty.
 
 ### One service module for all business rules
 
@@ -125,6 +150,7 @@ Plain manifests plus Kustomize keep it readable without Helm templating. CI depl
 - **No real email on the live demo.** With no SMTP provider configured, emails go to the function logs. Setting the `EMAIL_*` variables for any SMTP service turns them on.
 - **One clinic time zone.** All times use `CLINIC_TIME_ZONE`. Patients in other time zones see clinic time.
 - **The doctors list looks only 21 days ahead.** A doctor with nothing free in that time shows no next free time, even if the booking window is longer.
+- **The dial shows twelve hours.** Times beyond twelve hours after the first one are left off it, but the doctor's page lists them all.
 - **Fixed-length visits.** Every visit with a doctor is `slot_minutes` long. There are no visit types of different lengths.
 - **Cold starts.** The first request after a quiet period on Vercel can take a few seconds.
 - **Demo secrets in `k8s/`.** The Kustomize secret generator holds demo values and must be replaced for a real cluster.

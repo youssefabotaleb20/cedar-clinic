@@ -3,38 +3,36 @@
 {% block content %}
 <h1 class="page-title">My visits</h1>
 
-{% if upcoming %}
-  {% with next=upcoming.0 %}
-  <section class="slip slip-wide" aria-label="Your next visit">
-    <div class="slip-stub">
-      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 6 15h5l-6 7h7v7h8v-7h7l-6-7h5z" fill="currentColor"/></svg>
-      <span>Next visit</span>
+{% if featured %}
+  <section class="card card-wide{% if is_new %} is-new{% endif %}" aria-label="{% if is_new %}The visit you just booked{% else %}Your next visit{% endif %}" data-tear>
+    <div class="card-top">
+      <div class="dial" data-visit-dial data-time="{{ featured.start_time|time:'H:i' }}" data-minutes="{{ featured.doctor.slot_minutes }}" aria-hidden="true"></div>
     </div>
-    <div class="slip-when">
-      <span class="slip-time">{{ next.start_time|time:"H:i" }}</span>
-      <span class="slip-date">{{ next.date|date:"l j F" }}</span>
+    <div class="card-body">
+      <p class="card-label">{% if is_new %}Just booked{% else %}Next visit{% endif %}</p>
+      <p class="card-when">{{ featured.date|date:"l j F" }}</p>
+      <dl class="lines">
+        <div><dt>With</dt><dd>{{ featured.doctor }}, {{ featured.doctor.specialty|lower }}</dd></div>
+        <div><dt>Time</dt><dd>{{ featured.start_time|time:"H:i" }} to {{ featured.end_time|time:"H:i" }}</dd></div>
+        {% if featured.reason %}<div><dt>Reason</dt><dd>{{ featured.reason }}</dd></div>{% endif %}
+      </dl>
+      {% if featured.can_cancel %}
+        <form method="post" action="{% url 'booking:cancel' featured.pk %}" data-confirm="Your time with {{ featured.doctor }} on {{ featured.date|date:'l j F' }} at {{ featured.start_time|time:'H:i' }} goes back on the schedule.">{% csrf_token %}<button class="btn btn-quiet">Cancel visit</button></form>
+      {% endif %}
+      <span class="stamp" aria-hidden="true"><b>Booked</b><i>{{ clinic_name }}</i></span>
     </div>
-    <dl class="slip-lines">
-      <div><dt>With</dt><dd>{{ next.doctor }}, {{ next.doctor.specialty|lower }}</dd></div>
-      <div><dt>Until</dt><dd class="num">{{ next.end_time|time:"H:i" }}</dd></div>
-      {% if next.reason %}<div><dt>Reason</dt><dd>{{ next.reason }}</dd></div>{% endif %}
-    </dl>
-    {% if next.can_cancel %}
-      <form method="post" action="{% url 'booking:cancel' next.pk %}" onsubmit="return confirm('Cancel this visit? The time goes back on the schedule.')">{% csrf_token %}<button class="btn btn-quiet">Cancel visit</button></form>
-    {% endif %}
   </section>
-  {% endwith %}
 
-  {% if upcoming|length > 1 %}
+  {% if others %}
   <h2 class="section-title">Also booked</h2>
   <ul class="visits">
-    {% for a in upcoming|slice:"1:" %}
+    {% for a in others %}
       <li class="visit">
         <span class="visit-time">{{ a.start_time|time:"H:i" }}</span>
         <span class="visit-day">{{ a.date|date:"D j M" }}</span>
         <span class="visit-who">{{ a.doctor }}{% if a.reason %}<small>{{ a.reason }}</small>{% endif %}</span>
         {% if a.can_cancel %}
-          <form method="post" action="{% url 'booking:cancel' a.pk %}" onsubmit="return confirm('Cancel this visit? The time goes back on the schedule.')">{% csrf_token %}<button class="btn btn-quiet btn-small">Cancel</button></form>
+          <form method="post" action="{% url 'booking:cancel' a.pk %}" data-confirm="Your time with {{ a.doctor }} on {{ a.date|date:'l j F' }} at {{ a.start_time|time:'H:i' }} goes back on the schedule.">{% csrf_token %}<button class="btn btn-quiet btn-small">Cancel</button></form>
         {% endif %}
       </li>
     {% endfor %}
@@ -43,7 +41,7 @@
 {% else %}
   <div class="blank">
     <p>You have no visits booked.</p>
-    <a class="btn btn-resin" href="{% url 'booking:home' %}">Find a free time</a>
+    <a class="btn" href="{% url 'booking:home' %}">Find a free time</a>
   </div>
 {% endif %}
 
@@ -55,7 +53,8 @@
       <span class="visit-time">{{ a.start_time|time:"H:i" }}</span>
       <span class="visit-day">{{ a.date|date:"j M Y" }}</span>
       <span class="visit-who">{{ a.doctor }}</span>
-      <span class="status status-{{ a.status }}">{{ a.get_status_display }}</span>
+      {# Still "booked" but in the past: the front desk hasn't marked it yet. #}
+      <span class="status status-{{ a.status }}">{% if a.status == "booked" %}Past{% else %}{{ a.get_status_display }}{% endif %}</span>
     </li>
   {% endfor %}
 </ul>

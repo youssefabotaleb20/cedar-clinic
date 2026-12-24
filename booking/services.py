@@ -30,12 +30,17 @@ def book_appointment(*, patient, doctor: Doctor, day: date, start: time, reason:
     doctor = Doctor.objects.select_for_update().get(pk=doctor.pk, is_active=True)
     if start not in doctor.available_slots(day):
         raise BookingError("Sorry, that time is no longer available. Please pick another slot.")
+    end = (datetime.combine(day, start) + timedelta(minutes=doctor.slot_minutes)).time()
+    # Visits differ in length, so compare the whole visit and not only its start time.
     if Appointment.objects.filter(
-        patient=patient, date=day, start_time=start, status=Appointment.Status.BOOKED
+        patient=patient,
+        date=day,
+        start_time__lt=end,
+        end_time__gt=start,
+        status=Appointment.Status.BOOKED,
     ).exists():
         raise BookingError("You already have another appointment at that time.")
 
-    end = (datetime.combine(day, start) + timedelta(minutes=doctor.slot_minutes)).time()
     try:
         with transaction.atomic():
             appointment = Appointment.objects.create(

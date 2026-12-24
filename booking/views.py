@@ -1,5 +1,5 @@
-from collections import defaultdict
-from datetime import time, timedelta
+from collections import Counter, defaultdict
+from datetime import date, time, timedelta
 
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
@@ -7,20 +7,44 @@ from django.contrib.auth import login
 from django.contrib.auth.decorators import login_required
 from django.contrib.auth.views import redirect_to_login
 from django.db import connection
+from django.db.models import Max, Min
 from django.http import Http404, JsonResponse
 from django.shortcuts import get_object_or_404, redirect, render
 from django.urls import reverse
 from django.utils import timezone
 from django.utils.dateparse import parse_date
+from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
 from .forms import BookingForm, SignUpForm
-from .models import Appointment, Doctor, Specialty
+from .models import Appointment, Doctor, Specialty, WorkingHours
 from .services import BookingError, book_appointment, booking_window, cancel_appointment
 
 
 # How many days ahead the doctors list and the booking calendar look for free times.
 LOOKAHEAD_DAYS = 21
+# The trunk-slice dial on the home page: one ring per doctor, a few days to flip through.
+DIAL_DOCTORS = 7
+DIAL_DAYS = 5
+
+
+def _date_param(request, name="date"):
+    """A date from the query string, or None when it is missing or not a real date.
+
+    parse_date raises ValueError for well-formed impossible dates such as 2026-02-31.
+    """
+    try:
+        return parse_date(request.GET.get(name, ""))
+    except ValueError:
+        return None
+
+
+def _safe_next(request, fallback):
+    """The ?next= path if it stays on this site, so sign-up can't be used to redirect elsewhere."""
+    target = request.GET.get("next", "")
+    if url_has_allowed_host_and_scheme(target, {request.get_host()}, require_https=request.is_secure()):
+        return target
+    return fallback
 
 
 def _lookahead_days():
@@ -37,11 +61,40 @@ def _part_of_day(slots):
     return [(name, items) for name, items in groups if items]
 
 
+def _dial_data(doctors, days, free):
+    """Free times for the home page dial: the next few days that have any, for each doctor."""
+    today = timezone.localdate()
+    doctors = [d for d in doctors if d.next_free][:DIAL_DOCTORS]
+    open_days = [day for day in days if any(free[d.pk][day] for d in doctors)][:DIAL_DAYS]
+    return {
+        "doctors": [
+            {
+                "name": str(d),
+                "specialty": d.specialty.name,
+                "minutes": d.slot_minutes,
+                "url": reverse("booking:doctor_detail", args=[d.pk]),
+            }
+            for d in doctors
+        ],
+        "days": [
+            {
+                "date": day.isoformat(),
+                "label": "Today" if day == today else f"{day:%a} {day.day}",
+                "long": "today" if day == today else f"{day:%A} {day.day} {day:%B}",
+                "slots": [[f"{slot:%H:%M}" for slot in free[d.pk][day]] for d in doctors],
+            }
+            for day in open_days
+        ],
+    }
+
+
 def home(request):
     doctors = Doctor.objects.filter(is_active=True).select_related("specialty").prefetch_related("working_hours")
-    specialty_id = request.GET.get("specialty")
-    if specialty_id and specialty_id.isdigit():
-        doctors = doctors.filter(specialty_id=specialty_id)
+    specialties = list(Specialty.objects.filter(doctors__is_active=True).distinct())
+    # An unknown specialty in the URL shows everyone rather than an empty list.
+    selected = next((s for s in specialties if str(s.pk) == request.GET.get("specialty")), None)
+    if selected:
+        doctors = doctors.filter(specialty=selected)
     doctors = list(doctors)
 
     # One query for every doctor's bookings, then the next few free times per doctor.
@@ -53,11 +106,13 @@ def home(request):
     for doctor_id, day, start in booked:
         taken[doctor_id].add((day, start))
     soonest = []
+    free = {}
     for doctor in doctors:
-        by_day = doctor.free_slots_by_day(days, taken=taken[doctor.pk])
+        by_day = free[doctor.pk] = doctor.free_slots_by_day(days, taken=taken[doctor.pk])
         doctor.next_free = [(day, slot) for day in days for slot in by_day[day]][:3]
         if doctor.next_free:
             soonest.append((doctor.next_free[0], doctor))
+            doctor.next_day_slots = by_day[doctor.next_free[0][0]]
     soonest.sort(key=lambda item: item[0])
 
     return render(
@@ -66,8 +121,9 @@ def home(request):
         {
             "doctors": doctors,
             "soonest": [(doctor, day, slot) for (day, slot), doctor in soonest[:3]],
-            "specialties": Specialty.objects.filter(doctors__is_active=True).distinct(),
-            "selected_specialty": specialty_id,
+            "dial": _dial_data(doctors, days, free),
+            "specialties": specialties,
+            "selected_specialty": selected,
             "today": timezone.localdate(),
         },
     )
@@ -88,7 +144,7 @@ def doctor_detail(request, pk):
         {"day": d, "open": d.weekday() in working_weekdays, "free": len(free[d])} for d in days
     ]
 
-    selected = parse_date(request.GET.get("date", "")) if request.GET.get("date") else None
+    selected = _date_param(request)
     if selected not in open_days:
         selected = next((d for d in days if free[d]), None)
 
@@ -114,6 +170,8 @@ def doctor_detail(request, pk):
                     f"Booked with {doctor} on {appointment.date:%A %d %B} at "
                     f"{appointment.start_time:%H:%M}. A confirmation email is on its way.",
                 )
+                # My visits shows this one as a freshly stamped card, once.
+                request.session["just_booked"] = appointment.pk
                 return redirect("booking:my_appointments")
         else:
             messages.error(request, "Please pick a time slot.")
@@ -125,6 +183,13 @@ def doctor_detail(request, pk):
     else:
         slots = doctor.available_slots(selected)
 
+    # A time from a link (or a failed booking) may have gone since; never show it as picked.
+    preselected = request.POST.get("start_time") or request.GET.get("time", "")
+    if preselected not in {f"{slot:%H:%M}" for slot in slots}:
+        if preselected and request.method == "GET":
+            messages.error(request, "That time is no longer free. Please pick another.")
+        preselected = ""
+
     return render(
         request,
         "booking/doctor_detail.html",
@@ -134,7 +199,7 @@ def doctor_detail(request, pk):
             "selected": selected,
             "slots": slots,
             "slot_groups": _part_of_day(slots),
-            "preselected": request.POST.get("start_time") or request.GET.get("time", ""),
+            "preselected": preselected,
             "form": form,
         },
     )
@@ -146,7 +211,22 @@ def my_appointments(request):
     appointments = request.user.appointments.select_related("doctor", "doctor__specialty")
     upcoming = [a for a in appointments.filter(status=Appointment.Status.BOOKED) if a.starts_at > now]
     past = [a for a in appointments.order_by("-date", "-start_time") if a not in upcoming][:20]
-    return render(request, "booking/my_appointments.html", {"upcoming": upcoming, "past": past})
+    # The big card is the visit just booked, if there is one, otherwise the next visit.
+    just_booked = request.session.pop("just_booked", None)
+    featured = next((a for a in upcoming if a.pk == just_booked), None)
+    is_new = featured is not None
+    if not is_new and upcoming:
+        featured = upcoming[0]
+    return render(
+        request,
+        "booking/my_appointments.html",
+        {
+            "featured": featured,
+            "is_new": is_new,
+            "others": [a for a in upcoming if a is not featured],
+            "past": past,
+        },
+    )
 
 
 @login_required
@@ -170,23 +250,57 @@ def signup(request):
         user = form.save()
         login(request, user)
         messages.success(request, f"Welcome, {user.first_name}. You can book an appointment now.")
-        return redirect(request.GET.get("next") or "booking:home")
-    return render(request, "registration/signup.html", {"form": form})
+        return redirect(_safe_next(request, "booking:home"))
+    return render(request, "registration/signup.html", {"form": form, "next": _safe_next(request, "")})
+
+
+def _minutes(value):
+    return value.hour * 60 + value.minute
+
+
+def _day_sheet(appointments, now=None):
+    """Group a day's visits by doctor and place each one on a shared time axis, in percent."""
+    hours = WorkingHours.objects.aggregate(first=Min("start_time"), last=Max("end_time"))
+    starts = [_minutes(a.start_time) for a in appointments]
+    ends = [_minutes(a.end_time) for a in appointments]
+    if hours["first"]:
+        starts.append(_minutes(hours["first"]))
+        ends.append(_minutes(hours["last"]))
+    if not starts:
+        return {"doctors": [], "hours": [], "now": None}
+    first, last = min(starts) // 60, -(-max(ends) // 60)
+    span = max(last - first, 1) * 60
+
+    def percent(minutes):
+        return f"{(minutes - first * 60) / span * 100:.3f}"
+
+    by_doctor = {}
+    for a in appointments:
+        a.left = percent(_minutes(a.start_time))
+        a.width = f"{(_minutes(a.end_time) - _minutes(a.start_time)) / span * 100:.3f}"
+        by_doctor.setdefault(a.doctor, []).append(a)
+    at = _minutes(now) if now else None
+    return {
+        "doctors": list(by_doctor.items()),
+        "hours": [{"label": h, "left": percent(h * 60)} for h in range(first, last + 1)],
+        "now": percent(at) if at is not None and first * 60 <= at <= last * 60 else None,
+    }
 
 
 @staff_member_required
 def dashboard(request):
-    day = parse_date(request.GET.get("date", "")) or timezone.localdate()
-    appointments = (
+    today = timezone.localdate()
+    day = _date_param(request) or today
+    if not date(2000, 1, 1) <= day <= date(2100, 1, 1):
+        day = today
+    everything = list(
         Appointment.objects.filter(date=day)
-        .exclude(status=Appointment.Status.CANCELLED)
         .select_related("doctor", "patient")
         .order_by("doctor__name", "start_time")
     )
-    counts = {
-        status: Appointment.objects.filter(date=day, status=status).count()
-        for status in Appointment.Status.values
-    }
+    tally = Counter(a.status for a in everything)
+    counts = {status: tally[status] for status in Appointment.Status.values}
+    appointments = [a for a in everything if a.status != Appointment.Status.CANCELLED]
     return render(
         request,
         "booking/dashboard.html",
@@ -194,7 +308,8 @@ def dashboard(request):
             "day": day,
             "previous_day": day - timedelta(days=1),
             "next_day": day + timedelta(days=1),
-            "appointments": appointments,
+            "is_today": day == today,
+            "sheet": _day_sheet(appointments, timezone.localtime().time() if day == today else None),
             "counts": counts,
             "statuses": Appointment.Status,
         },
@@ -206,6 +321,11 @@ def dashboard(request):
 def set_status(request, pk):
     appointment = get_object_or_404(Appointment, pk=pk)
     status = request.POST.get("status")
+    back = f"{reverse('booking:dashboard')}?date={appointment.date:%Y-%m-%d}"
+    if appointment.status != Appointment.Status.BOOKED:
+        # A stale tab or a second click: don't change it again or email the patient twice.
+        messages.error(request, f"That visit is already marked {appointment.get_status_display().lower()}.")
+        return redirect(back)
     if status == Appointment.Status.CANCELLED:
         cancel_appointment(appointment, by_staff=True)
     elif status in (Appointment.Status.COMPLETED, Appointment.Status.NO_SHOW):
@@ -215,7 +335,7 @@ def set_status(request, pk):
         raise Http404("Unknown status")
     patient = appointment.patient.get_full_name() or appointment.patient.username
     messages.success(request, f"{patient} marked {appointment.get_status_display().lower()}.")
-    return redirect(f"{reverse('booking:dashboard')}?date={appointment.date:%Y-%m-%d}")
+    return redirect(back)
 
 
 def healthz(request):

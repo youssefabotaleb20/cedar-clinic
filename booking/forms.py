@@ -12,6 +12,14 @@ class SignUpForm(UserCreationForm):
         model = User
         fields = ("username", "first_name", "last_name", "email")
 
+    def __init__(self, *args, **kwargs):
+        super().__init__(*args, **kwargs)
+        self.fields["username"].help_text = ""
+        self.fields["password1"].help_text = "At least 8 characters, and not only numbers."
+        self.fields["password2"].help_text = ""
+        for name, token in {"first_name": "given-name", "last_name": "family-name", "email": "email"}.items():
+            self.fields[name].widget.attrs["autocomplete"] = token
+
     def clean_email(self):
         email = self.cleaned_data["email"].lower()
         if User.objects.filter(email__iexact=email).exists():
