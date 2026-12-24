@@ -36,7 +36,10 @@ class Doctor(models.Model):
         """Free start times for `day`, excluding booked slots and times already past."""
         return self.free_slots_by_day([day])[day]
 
-    def free_slots_by_day(self, days, *, taken=None) -> dict[date, list[time]]:
+    def visit_end(self, day: date, start: time) -> time:
+        return (datetime.combine(day, start) + timedelta(minutes=self.slot_minutes)).time()
+
+    def free_slots_by_day(self, days, *, taken=None, include_past=False) -> dict[date, list[time]]:
         """Free start times for each of `days` in at most two queries.
 
         `taken` is an optional set of (date, start_time) pairs already booked, so a
@@ -62,7 +65,7 @@ class Doctor(models.Model):
                 cursor = datetime.combine(day, block.start_time)
                 end = datetime.combine(day, block.end_time)
                 while cursor + slot <= end:
-                    if (day, cursor.time()) not in taken and timezone.make_aware(cursor) > now:
+                    if (day, cursor.time()) not in taken and (include_past or timezone.make_aware(cursor) > now):
                         slots.append(cursor.time())
                     cursor += slot
             result[day] = sorted(slots)

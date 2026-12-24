@@ -39,6 +39,14 @@ The same function is triggered three ways, depending on where the app runs:
 
 Staff open `/staff/?date=...` for a day view with counts per status and the day's visits grouped by doctor (cancelled visits are counted but not listed). `_day_sheet` also places each visit on a shared time axis, in percent, so the timeline is plain HTML and CSS. They change a visit's status with a POST to `/staff/appointments/<id>/status/`. Cancelling from here goes through `cancel_appointment(by_staff=True)`, which skips the "only future visits" rule that applies to patients. Only a booked visit can change status, so a second click or a stale tab never emails the patient twice.
 
+### Made-up visits on the demo
+
+`booking/demo.py` keeps the public demo's front desk busy. `refresh_demo_visits` gives each doctor four visits on today and the next open days (three days in all, so a missed run leaves no gap), from twenty made-up patients. It deletes made-up visits older than a week and does nothing on days that already have enough.
+
+- It runs in the daily Vercel cron call when `DEMO_VISITS` is on, and in `seed_demo`, which production runs after each deploy.
+- Finished visits are marked completed, with the odd no-show, when the job runs and when someone opens the front desk. The last 90 minutes stay unmarked, so a visitor has visits to mark. That is a write on a GET request, accepted because it only touches made-up rows and only on the demo.
+- The made-up patients have no email address and no usable password, so nothing is sent and nobody can log in as them. Visitors' own bookings are never touched, and if both want one time the unique index keeps the visitor's.
+
 ## Front end
 
 Pages are rendered by Django and work without JavaScript. Two small scripts add to them, with no framework and no build step.
@@ -147,6 +155,7 @@ Plain manifests plus Kustomize keep it readable without Helm templating. CI depl
 ## Known limits
 
 - **Reminders on Vercel run once a day.** The Hobby plan allows only daily cron jobs, so a patient gets the reminder somewhere between 0 and 24 hours before the visit, not at exactly 24 hours. Compose and Kubernetes run it every 10 minutes.
+- **`DEMO_VISITS` must stay off for a real clinic.** It is on by default only on Vercel, which hosts nothing but the demo.
 - **No real email on the live demo.** With no SMTP provider configured, emails go to the function logs. Setting the `EMAIL_*` variables for any SMTP service turns them on.
 - **One clinic time zone.** All times use `CLINIC_TIME_ZONE`. Patients in other time zones see clinic time.
 - **The doctors list looks only 21 days ahead.** A doctor with nothing free in that time shows no next free time, even if the booking window is longer.

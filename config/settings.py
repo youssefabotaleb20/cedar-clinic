@@ -172,6 +172,8 @@ BOOKING_WINDOW_DAYS = int(os.environ.get("BOOKING_WINDOW_DAYS", "30"))
 REMINDER_HOURS_AHEAD = int(os.environ.get("REMINDER_HOURS_AHEAD", "24"))
 # Shared secret for the reminders endpoint called by Vercel Cron.
 CRON_SECRET = os.environ.get("CRON_SECRET", "")
+# Keep the public demo's front desk busy with made-up visits (booking/demo.py).
+DEMO_VISITS = env_bool("DEMO_VISITS", ON_VERCEL)
 
 if not DEBUG:
     SESSION_COOKIE_SECURE = env_bool("DJANGO_SECURE_COOKIES", True)

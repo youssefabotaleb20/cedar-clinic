@@ -21,6 +21,7 @@ The home page is a slice of cedar trunk that works as a clock: one ring per doct
 - **Patient accounts.** Sign up, log in, see upcoming visits and history, and cancel a visit.
 - **Front desk dashboard.** A timeline of the day with a line at the current time, and a list with booked, completed, no-show and cancelled counts, plus one-click status changes.
 - **Django admin.** Doctors with inline working hours, appointment search and filters, and bulk actions (complete, no-show, cancel and notify).
+- **A demo that is never empty.** `booking/demo.py` fills today and the next open days with made-up visits and marks past ones, so the front desk always has something to show.
 - **Portfolio notice.** The live site says it is a portfolio project, in a dialog once per browser session and in the footer of every page.
 - **Accessible.** Works by keyboard and without JavaScript, follows the light or dark theme and turns motion off for people who ask for that.
 - **Ops.** `/healthz` checks the database for probes. The image is a multi-stage build that runs as a non-root user with gunicorn, and static files are served by WhiteNoise.
@@ -109,7 +110,7 @@ python manage.py migrate && python manage.py seed_demo && python manage.py runse
 DJANGO_TESTING=1 python manage.py test
 ```
 
-44 tests cover slot generation, double booking (service and database constraint), overlapping visits, cancelling and re-booking, the booking window, the reminder window and idempotency, retry after a mail failure, permissions, the cron endpoint, sign-up redirects, odd dates in URLs, and the views.
+52 tests cover slot generation, double booking (service and database constraint), overlapping visits, cancelling and re-booking, the booking window, the reminder window and idempotency, retry after a mail failure, permissions, the cron endpoint, sign-up redirects, odd dates in URLs, the made-up demo visits, and the views.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs four jobs on every push:
 
@@ -132,6 +133,7 @@ How the pieces map:
 | MySQL driver | `mysqlclient` (`requirements-docker.txt`) | PyMySQL, pure Python (`requirements.txt`) |
 | Migrations and demo data | migrate service or Job | `.github/workflows/migrate-production.yml` after CI passes |
 | Reminders | loop service or CronJob | Vercel Cron calls `/internal/cron/send-reminders` daily, authenticated with `CRON_SECRET` |
+| Made-up demo visits | `seed_demo` | the same daily cron call, and `seed_demo` after each deploy |
 | Static files | `collectstatic` + WhiteNoise | WhiteNoise serving from finders |
 
 CI runs the whole test suite on TiDB using only `requirements.txt`, so the PyMySQL + TiDB path that production uses is tested on every push.
@@ -160,6 +162,7 @@ After that, each push to `main` deploys on Vercel, and once CI is green the migr
 | `BOOKING_WINDOW_DAYS` | `30` | how far ahead patients can book |
 | `REMINDER_HOURS_AHEAD` | `24` | when reminders go out |
 | `CRON_SECRET` | empty | enables `/internal/cron/send-reminders` (Bearer token) |
+| `DEMO_VISITS` | on on Vercel, off elsewhere | the daily job adds made-up visits; turn off for a real clinic |
 | `DB_SSL_MODE`, `DB_SSL_CA` | from URL / certifi | TLS to hosted MySQL |
 | `RUN_MIGRATIONS_ON_START` | `0` | single-container hosts: migrate and seed on start |
 | `RUN_REMINDER_LOOP` | `0` | single-container hosts: send reminders every `REMINDER_INTERVAL_SECONDS` (600) |

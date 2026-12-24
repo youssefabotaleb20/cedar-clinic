@@ -1,6 +1,6 @@
 """Booking rules live here so views, admin and tests share one code path."""
 
-from datetime import date, datetime, time, timedelta
+from datetime import date, time, timedelta
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
@@ -30,7 +30,7 @@ def book_appointment(*, patient, doctor: Doctor, day: date, start: time, reason:
     doctor = Doctor.objects.select_for_update().get(pk=doctor.pk, is_active=True)
     if start not in doctor.available_slots(day):
         raise BookingError("Sorry, that time is no longer available. Please pick another slot.")
-    end = (datetime.combine(day, start) + timedelta(minutes=doctor.slot_minutes)).time()
+    end = doctor.visit_end(day, start)
     # Visits differ in length, so compare the whole visit and not only its start time.
     if Appointment.objects.filter(
         patient=patient,

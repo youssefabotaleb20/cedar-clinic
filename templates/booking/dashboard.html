@@ -62,7 +62,7 @@
       </ol>
     </li>
   {% empty %}
-    <li class="blank"><p>No visits on this day.</p></li>
+    <li class="blank"><p>No visits on this day.</p>{% if next_busy %}<a class="btn" href="?date={{ next_busy|date:'Y-m-d' }}">Go to {{ next_busy|date:"l j F" }}</a>{% endif %}</li>
   {% endfor %}
 </ol>
 {% endblock %}
