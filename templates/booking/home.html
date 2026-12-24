@@ -1,45 +1,53 @@
 {% extends "base.html" %}
 {% block title %}Doctors{% endblock %}
 {% block hero %}
-<section class="hero">
+<section class="hero" aria-label="Find a free time">
   <div class="wrap hero-inner">
     <div class="hero-copy">
       <h1>See a doctor this&nbsp;week.</h1>
-      <p>Choose a free time below and it's yours. We email a confirmation straight away and a reminder the day before.</p>
+      <p>Each ring is a doctor and each blue mark is a free time. Pick one and it's yours.</p>
     </div>
+    {% if dial.days %}
+    {{ dial|json_script:"dial-data" }}
+    <div class="hero-dial needs-js" data-home-dial>
+      <div class="dial" data-dial></div>
+    </div>
+    <div class="hero-pick needs-js" data-home-pick>
+      <div class="days" role="group" aria-label="Day" data-days></div>
+      <div class="pick" aria-live="polite">
+        <p class="pick-who" data-pick-who></p>
+        <p class="pick-what" data-pick-what></p>
+      </div>
+      <a class="btn btn-big" data-pick-link href="#doctors"></a>
+    </div>
+    {% endif %}
     {% if soonest %}
-    <aside class="soonest" aria-labelledby="soonest-title">
-      <h2 id="soonest-title">Soonest free times</h2>
+    <div class="soonest no-js">
+      <h2>Soonest free times</h2>
       <ol>
         {% for doctor, day, slot in soonest %}
-          <li>
-            <a href="{% url 'booking:doctor_detail' doctor.pk %}?date={{ day|date:'Y-m-d' }}&amp;time={{ slot|time:'H:i' }}">
-              <span class="soonest-time">{{ slot|time:"H:i" }}</span>
-              <span class="soonest-day">{% if day == today %}Today{% else %}{{ day|date:"l j M" }}{% endif %}</span>
-              <span class="soonest-who">{{ doctor }}, {{ doctor.specialty|lower }}</span>
-            </a>
-          </li>
+          <li><a href="{% url 'booking:doctor_detail' doctor.pk %}?date={{ day|date:'Y-m-d' }}&amp;time={{ slot|time:'H:i' }}">{{ slot|time:"H:i" }} {% if day == today %}today{% else %}{{ day|date:"l j M" }}{% endif %}, {{ doctor }}, {{ doctor.specialty|lower }}</a></li>
         {% endfor %}
       </ol>
-    </aside>
+    </div>
     {% endif %}
   </div>
 </section>
 {% endblock %}
 {% block content %}
-<nav class="tabs" aria-label="Filter by specialty">
-  <a href="{% url 'booking:home' %}"{% if not selected_specialty %} aria-current="true"{% endif %}>All doctors</a>
+<nav class="tabs" id="doctors" aria-label="Filter by specialty">
+  <a href="{% url 'booking:home' %}#doctors"{% if not selected_specialty %} aria-current="true"{% endif %}>All doctors</a>
   {% for specialty in specialties %}
-    <a href="?specialty={{ specialty.pk }}"{% if selected_specialty == specialty.pk|stringformat:'s' %} aria-current="true"{% endif %}>{{ specialty.name }}</a>
+    <a href="?specialty={{ specialty.pk }}#doctors"{% if selected_specialty == specialty %} aria-current="true"{% endif %}>{{ specialty.name }}</a>
   {% endfor %}
 </nav>
 
 <ul class="roster">
   {% for doctor in doctors %}
     <li class="doctor">
-      <span class="initials" aria-hidden="true">{{ doctor.name|cut:"Dr. "|slice:":1" }}</span>
+      <div class="mini" data-mini data-minutes="{{ doctor.slot_minutes }}" data-slots="{% for slot in doctor.next_day_slots %}{{ slot|time:'H:i' }} {% endfor %}" aria-hidden="true"></div>
       <div class="doctor-about">
-        <h2><a href="{% url 'booking:doctor_detail' doctor.pk %}">{{ doctor }}</a></h2>
+        <h2><a href="{% url 'booking:doctor_detail' doctor.pk %}" style="view-transition-name: doctor-{{ doctor.pk }}">{{ doctor }}</a></h2>
         <p class="doctor-meta">{{ doctor.specialty }}, {{ doctor.slot_minutes }}-minute visits</p>
         <p class="doctor-bio">{{ doctor.bio }}</p>
       </div>
@@ -50,7 +58,7 @@
             {% for day, slot in doctor.next_free %}
               <a class="time" href="{% url 'booking:doctor_detail' doctor.pk %}?date={{ day|date:'Y-m-d' }}&amp;time={{ slot|time:'H:i' }}"{% if day != doctor.next_free.0.0 %} title="{{ day|date:'l j M' }}"{% endif %}>{{ slot|time:"H:i" }}{% if day != doctor.next_free.0.0 %}<small>{{ day|date:"D" }}</small>{% endif %}</a>
             {% endfor %}
-            <a class="time time-more" href="{% url 'booking:doctor_detail' doctor.pk %}">All times</a>
+            <a class="time-more" href="{% url 'booking:doctor_detail' doctor.pk %}">All times</a>
           </div>
         {% else %}
           <p class="doctor-times-day">Fully booked for the next three weeks.</p>

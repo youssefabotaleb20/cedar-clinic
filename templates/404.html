@@ -1,0 +1,9 @@
+{% extends "base.html" %}
+{% block title %}Page not found{% endblock %}
+{% block content %}
+<h1 class="page-title">There's nothing on this page</h1>
+<div class="blank">
+  <p>The link may be old, or the visit may belong to another account.</p>
+  <a class="btn" href="{% url 'booking:home' %}">See the doctors</a>
+</div>
+{% endblock %}

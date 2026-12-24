@@ -13,19 +13,36 @@
   </div>
   <nav class="pager" aria-label="Change day">
     <a class="btn btn-quiet btn-small" href="?date={{ previous_day|date:'Y-m-d' }}" aria-label="Previous day">Previous</a>
-    <a class="btn btn-quiet btn-small" href="?">Today</a>
+    <a class="btn btn-quiet btn-small" href="?"{% if is_today %} aria-current="date"{% endif %}>Today</a>
     <a class="btn btn-quiet btn-small" href="?date={{ next_day|date:'Y-m-d' }}" aria-label="Next day">Next</a>
   </nav>
 </div>
 
+{% if sheet.doctors %}
+<div class="sheet" aria-hidden="true">
+  <div class="sheet-scale">
+    {% for hour in sheet.hours %}<span style="left: {{ hour.left }}%">{{ hour.label }}</span>{% endfor %}
+  </div>
+  {% for doctor, visits in sheet.doctors %}
+    <div class="sheet-row">
+      <span class="sheet-name">{{ doctor }}</span>
+      <div class="sheet-track">
+        {% for hour in sheet.hours %}<i style="left: {{ hour.left }}%"></i>{% endfor %}
+        {% for a in visits %}<a tabindex="-1" class="sheet-visit is-{{ a.status }}" href="#visit-{{ a.pk }}" style="left: {{ a.left }}%; width: {{ a.width }}%" title="{{ a.start_time|time:'H:i' }} {{ a.patient.get_full_name|default:a.patient.username }}"></a>{% endfor %}
+        {% if sheet.now %}<b class="sheet-now" style="left: {{ sheet.now }}%"></b>{% endif %}
+      </div>
+    </div>
+  {% endfor %}
+</div>
+{% endif %}
+
 <ol class="schedule">
-  {% regroup appointments by doctor as by_doctor %}
-  {% for group in by_doctor %}
+  {% for doctor, visits in sheet.doctors %}
     <li class="schedule-doctor">
-      <h2>{{ group.grouper }}</h2>
+      <h2>{{ doctor }}</h2>
       <ol class="schedule-rows">
-        {% for a in group.list %}
-          <li class="row row-{{ a.status }}">
+        {% for a in visits %}
+          <li class="row row-{{ a.status }}" id="visit-{{ a.pk }}">
             <span class="row-time">{{ a.start_time|time:"H:i" }}</span>
             <div class="row-who">
               <strong>{{ a.patient.get_full_name|default:a.patient.username }}</strong>
@@ -35,7 +52,7 @@
               <div class="row-actions">
                 <form method="post" action="{% url 'booking:set_status' a.pk %}">{% csrf_token %}<button class="btn btn-small" name="status" value="completed">Completed</button></form>
                 <form method="post" action="{% url 'booking:set_status' a.pk %}">{% csrf_token %}<button class="btn btn-quiet btn-small" name="status" value="no_show">No-show</button></form>
-                <form method="post" action="{% url 'booking:set_status' a.pk %}" onsubmit="return confirm('Cancel this visit and email the patient?')">{% csrf_token %}<button class="btn btn-quiet btn-small" name="status" value="cancelled">Cancel</button></form>
+                <form method="post" action="{% url 'booking:set_status' a.pk %}" data-confirm="We'll email {{ a.patient.get_full_name|default:a.patient.username }} that the {{ a.start_time|time:'H:i' }} visit with {{ doctor }} is off.">{% csrf_token %}<button class="btn btn-quiet btn-small" name="status" value="cancelled">Cancel</button></form>
               </div>
             {% else %}
               <span class="status status-{{ a.status }}">{{ a.get_status_display }}</span>

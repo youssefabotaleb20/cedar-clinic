@@ -72,6 +72,15 @@ class BookingTests(TestCase):
         with self.assertRaises(BookingError):
             book_appointment(patient=self.patient, doctor=other, day=tomorrow(), start=time(10, 0))
 
+    def test_patient_cannot_book_overlapping_visits(self):
+        """Visit lengths differ, so an overlap doesn't need the same start time."""
+        other = make_doctor("Quick Doctor", slot_minutes=20)
+        book_appointment(patient=self.patient, doctor=self.doctor, day=tomorrow(), start=time(10, 0))
+        with self.assertRaises(BookingError):
+            book_appointment(patient=self.patient, doctor=other, day=tomorrow(), start=time(10, 20))
+        # Back to back is fine: 10:00 to 10:30, then 10:40.
+        book_appointment(patient=self.patient, doctor=other, day=tomorrow(), start=time(10, 40))
+
     def test_outside_window_is_rejected(self):
         with self.assertRaises(BookingError):
             book_appointment(patient=self.patient, doctor=self.doctor,

@@ -4,7 +4,9 @@ A clinic appointment system built with **Django and MySQL**, packaged with **Doc
 
 **Live demo:** https://cedar-clinic.vercel.app (log in as `patient` / `demo-pass-123`). Design decisions and trade-offs are in [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md).
 
-Patients pick a doctor, choose a free time slot and get email confirmations and reminders. Front-desk staff see each day's schedule and mark visits as completed or no-show. Admins manage doctors, working hours and appointments in the Django admin.
+The home page is a slice of cedar trunk that works as a clock: one ring per doctor, and every free time is a mark you can pick. Patients pick a doctor, choose a free time slot and get email confirmations and reminders. Front-desk staff see each day's schedule and mark visits as completed or no-show. Admins manage doctors, working hours and appointments in the Django admin.
+
+![Doctors page with the trunk-slice dial](docs/screenshots/doctors.png)
 
 | Pick a slot | Front desk | Mobile |
 |---|---|---|
@@ -12,13 +14,20 @@ Patients pick a doctor, choose a free time slot and get email confirmations and 
 
 ## Features
 
+- **Trunk-slice dial.** Every doctor's free times for the day on one 12-hour face, drawn as SVG with no libraries. Click or drag to pick, or use the arrow keys. The same dial sits on the appointment card and stays in step with the time buttons.
 - **Slot booking.** Free times come from each doctor's weekly working hours and visit length. Slots that are already booked or in the past are hidden.
-- **No double booking, enforced by MySQL.** A unique index on `(doctor, date, start_time, holds_slot)` blocks two active bookings for one slot even under concurrent requests. When an appointment is cancelled, `holds_slot` becomes `NULL`, so the slot can be booked again. MySQL has no partial indexes, which is why the design uses a nullable column instead. The booking service also locks the doctor row with `SELECT ... FOR UPDATE`.
+- **No double booking, enforced by MySQL.** A unique index on `(doctor, date, start_time, holds_slot)` blocks two active bookings for one slot even under concurrent requests. When an appointment is cancelled, `holds_slot` becomes `NULL`, so the slot can be booked again. MySQL has no partial indexes, which is why the design uses a nullable column instead. The booking service also locks the doctor row with `SELECT ... FOR UPDATE`. A patient can't hold two visits that overlap, even with different doctors.
 - **Email flow.** Confirmation on booking, a notice on cancellation, and a reminder about 24 hours before the visit. `send_reminders` is idempotent, and a failed send is retried on the next run.
 - **Patient accounts.** Sign up, log in, see upcoming visits and history, and cancel a visit.
-- **Front desk dashboard.** A day view with booked, completed, no-show and cancelled counts, plus one-click status changes.
+- **Front desk dashboard.** A timeline of the day with a line at the current time, and a list with booked, completed, no-show and cancelled counts, plus one-click status changes.
 - **Django admin.** Doctors with inline working hours, appointment search and filters, and bulk actions (complete, no-show, cancel and notify).
+- **Portfolio notice.** The live site says it is a portfolio project, in a dialog once per browser session and in the footer of every page.
+- **Accessible.** Works by keyboard and without JavaScript, follows the light or dark theme and turns motion off for people who ask for that.
 - **Ops.** `/healthz` checks the database for probes. The image is a multi-stage build that runs as a non-root user with gunicorn, and static files are served by WhiteNoise.
+
+## Stack
+
+Python 3.13, Django 5.2, MySQL 8.4 (TiDB Cloud on the live demo), server-rendered templates, plain CSS and JavaScript with no build step, WhiteNoise, gunicorn, Docker Compose, Kubernetes with Kustomize, GitHub Actions.
 
 ## Architecture
 
@@ -40,6 +49,8 @@ Code layout:
 - `booking/services.py`: booking, cancelling and reminder rules, the single code path used by the views, the admin and the tests.
 - `booking/emails.py`: email sending. A mail outage is logged and never breaks a booking.
 - `booking/management/commands/`: `seed_demo` and `send_reminders`.
+- `templates/`, `static/css/app.css`: pages and styles.
+- `static/js/dial.js`: the dial. `static/js/app.js`: what each page does with it, plus the dialogs.
 - `k8s/`: Kustomize manifests.
 
 ## Run it
@@ -98,7 +109,7 @@ python manage.py migrate && python manage.py seed_demo && python manage.py runse
 DJANGO_TESTING=1 python manage.py test
 ```
 
-33 tests cover slot generation, double booking (service and database constraint), cancelling and re-booking, the booking window, the reminder window and idempotency, retry after a mail failure, permissions, the cron endpoint, and the views.
+44 tests cover slot generation, double booking (service and database constraint), overlapping visits, cancelling and re-booking, the booking window, the reminder window and idempotency, retry after a mail failure, permissions, the cron endpoint, sign-up redirects, odd dates in URLs, and the views.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs four jobs on every push:
 

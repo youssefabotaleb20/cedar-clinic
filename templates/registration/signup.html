@@ -4,16 +4,18 @@
 <div class="auth">
   <section class="auth-form">
     <h1 class="page-title">Create an account</h1>
-    <form method="post">
+    <form method="post" data-busy="Creating account">
       {% csrf_token %}
+      {% if form.non_field_errors %}<div class="alert alert-error">{{ form.non_field_errors|join:" " }}</div>{% endif %}
       {% for field in form %}
         <label class="field">{{ field.label }} {{ field }}
+          {% if field.help_text %}<span class="hint">{{ field.help_text }}</span>{% endif %}
           {% for error in field.errors %}<span class="error">{{ error }}</span>{% endfor %}
         </label>
       {% endfor %}
-      <button class="btn btn-resin btn-block" type="submit">Create account</button>
+      <button class="btn btn-block" type="submit">Create account</button>
     </form>
-    <p class="auth-alt">Already have one? <a href="{% url 'login' %}">Log in</a>.</p>
+    <p class="auth-alt">Already have one? <a href="{% url 'login' %}{% if next %}?next={{ next|urlencode }}{% endif %}">Log in</a>.</p>
   </section>
   <aside class="auth-side">
     <h2>What you get</h2>

@@ -4,15 +4,12 @@
 <a class="back" href="{% url 'booking:home' %}">All doctors</a>
 
 <header class="profile">
-  <span class="initials initials-large" aria-hidden="true">{{ doctor.name|cut:"Dr. "|slice:":1" }}</span>
-  <div>
-    <h1>{{ doctor }}</h1>
-    <p class="doctor-meta">{{ doctor.specialty }}, {{ doctor.slot_minutes }}-minute visits</p>
-    <p class="doctor-bio">{{ doctor.bio }}</p>
-  </div>
+  <h1 style="view-transition-name: doctor-{{ doctor.pk }}">{{ doctor }}</h1>
+  <p class="doctor-meta">{{ doctor.specialty }}, {{ doctor.slot_minutes }}-minute visits</p>
+  <p class="doctor-bio">{{ doctor.bio }}</p>
 </header>
 
-<form method="post" class="booking" id="booking">
+<form method="post" class="booking" id="booking" data-booking data-busy="Booking">
   {% csrf_token %}
   <div class="booking-pick">
     <section aria-labelledby="day-title">
@@ -59,44 +56,26 @@
   </div>
 
   {% if selected and slots %}
-  <aside class="slip" aria-label="Your appointment">
-    <div class="slip-stub">
-      <svg class="brand-mark" viewBox="0 0 32 32" aria-hidden="true"><path d="M16 3 6 15h5l-6 7h7v7h8v-7h7l-6-7h5z" fill="currentColor"/></svg>
-      <span>Appointment card</span>
+  <aside class="card" aria-label="Your appointment">
+    <div class="card-top">
+      <div class="dial" data-card-dial data-minutes="{{ doctor.slot_minutes }}" aria-hidden="true"></div>
     </div>
-    <dl class="slip-lines">
-      <div><dt>With</dt><dd>{{ doctor }}</dd></div>
-      <div><dt>Day</dt><dd>{{ selected|date:"l j F" }}</dd></div>
-      <div><dt>Time</dt><dd data-slip-time>{% if preselected %}{{ preselected }}{% else %}<span class="slip-blank">Pick a time</span>{% endif %}</dd></div>
-      <div><dt>Length</dt><dd>{{ doctor.slot_minutes }} minutes</dd></div>
-    </dl>
-    <label class="field">Reason for visit {{ form.reason }}</label>
-    {% if user.is_authenticated %}
-      <button class="btn btn-resin btn-block" type="submit">Book this time</button>
-    {% else %}
-      <a class="btn btn-resin btn-block" data-login-link href="{% url 'login' %}?next={{ request.get_full_path|urlencode }}">Log in to book</a>
-      <p class="slip-note">New here? <a href="{% url 'signup' %}?next={{ request.get_full_path|urlencode }}">Create an account</a>.</p>
-    {% endif %}
+    <div class="card-body">
+      <dl class="lines">
+        <div><dt>With</dt><dd>{{ doctor }}</dd></div>
+        <div><dt>Day</dt><dd>{{ selected|date:"l j F" }}</dd></div>
+        <div><dt>Time</dt><dd class="lines-time" data-card-time aria-live="polite">{% if preselected %}{{ preselected }}{% else %}<span class="lines-blank">Pick a time</span>{% endif %}</dd></div>
+        <div><dt>Length</dt><dd>{{ doctor.slot_minutes }} minutes</dd></div>
+      </dl>
+      {% if user.is_authenticated %}
+        <label class="field">Reason for visit {{ form.reason }}</label>
+        <button class="btn btn-block" type="submit">Book this time</button>
+      {% else %}
+        <a class="btn btn-block" data-carry-time href="{% url 'login' %}?next={{ request.get_full_path|urlencode }}">Log in to book</a>
+        <p class="card-note">New here? <a data-carry-time href="{% url 'signup' %}?next={{ request.get_full_path|urlencode }}">Create an account</a>.</p>
+      {% endif %}
+    </div>
   </aside>
   {% endif %}
 </form>
-{% endblock %}
-{% block scripts %}
-<script>
-  (function () {
-    var out = document.querySelector("[data-slip-time]");
-    if (!out) return;
-    document.querySelectorAll('input[name="start_time"]').forEach(function (input) {
-      input.addEventListener("change", function () {
-        out.textContent = input.value;
-        var login = document.querySelector("[data-login-link]");
-        if (login) {
-          var next = location.pathname + "?date=" + input.form.date.value + "&time=" + input.value;
-          login.href = login.pathname + "?next=" + encodeURIComponent(next);
-        }
-        out.classList.remove("is-new"); void out.offsetWidth; out.classList.add("is-new");
-      });
-    });
-  })();
-</script>
 {% endblock %}
