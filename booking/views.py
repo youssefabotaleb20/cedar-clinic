@@ -1,6 +1,7 @@
 from collections import Counter, defaultdict
 from datetime import date, time, timedelta
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.admin.views.decorators import staff_member_required
 from django.contrib.auth import login
@@ -16,6 +17,7 @@ from django.utils.dateparse import parse_date
 from django.utils.http import url_has_allowed_host_and_scheme
 from django.views.decorators.http import require_POST
 
+from .demo import mark_past_visits, refresh_demo_visits
 from .forms import BookingForm, SignUpForm
 from .models import Appointment, Doctor, Specialty, WorkingHours
 from .services import BookingError, book_appointment, booking_window, cancel_appointment
@@ -293,6 +295,8 @@ def dashboard(request):
     day = _date_param(request) or today
     if not date(2000, 1, 1) <= day <= date(2100, 1, 1):
         day = today
+    if settings.DEMO_VISITS:
+        mark_past_visits()  # the daily job runs in the morning, so catch up when someone looks
     everything = list(
         Appointment.objects.filter(date=day)
         .select_related("doctor", "patient")
@@ -301,6 +305,13 @@ def dashboard(request):
     tally = Counter(a.status for a in everything)
     counts = {status: tally[status] for status in Appointment.Status.values}
     appointments = [a for a in everything if a.status != Appointment.Status.CANCELLED]
+    next_busy = None
+    if not appointments:
+        next_busy = (
+            Appointment.objects.filter(date__gt=day)
+            .exclude(status=Appointment.Status.CANCELLED)
+            .aggregate(day=Min("date"))["day"]
+        )
     return render(
         request,
         "booking/dashboard.html",
@@ -309,6 +320,7 @@ def dashboard(request):
             "previous_day": day - timedelta(days=1),
             "next_day": day + timedelta(days=1),
             "is_today": day == today,
+            "next_busy": next_busy,
             "sheet": _day_sheet(appointments, timezone.localtime().time() if day == today else None),
             "counts": counts,
             "statuses": Appointment.Status,
@@ -349,11 +361,11 @@ def healthz(request):
 
 
 def cron_send_reminders(request):
-    """Reminders endpoint for Vercel Cron, which has no shell to run the command.
+    """Daily job for Vercel Cron: reminders, and the demo's made-up visits. Vercel has no
+    shell to run the commands.
 
     Vercel sends `Authorization: Bearer <CRON_SECRET>`; anything else is refused.
     """
-    from django.conf import settings
     from django.utils.crypto import constant_time_compare
 
     from .services import send_due_reminders
@@ -363,4 +375,7 @@ def cron_send_reminders(request):
     expected = f"Bearer {settings.CRON_SECRET}"
     if not constant_time_compare(request.headers.get("Authorization", ""), expected):
         return JsonResponse({"error": "unauthorized"}, status=401)
-    return JsonResponse({"sent": send_due_reminders()})
+    result = {"sent": send_due_reminders()}
+    if settings.DEMO_VISITS:
+        result["demo_visits"] = refresh_demo_visits()
+    return JsonResponse(result)

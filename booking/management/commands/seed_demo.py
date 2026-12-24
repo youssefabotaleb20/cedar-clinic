@@ -1,11 +1,12 @@
 import os
-from datetime import datetime, time, timedelta
+from datetime import time, timedelta
 
 from django.contrib.auth.models import User
 from django.core.management.base import BaseCommand
 from django.db import transaction
 from django.utils import timezone
 
+from booking.demo import refresh_demo_visits
 from booking.models import Appointment, Doctor, Specialty, WorkingHours
 
 DOCTORS = [
@@ -28,7 +29,7 @@ WORKDAYS = [
 
 
 class Command(BaseCommand):
-    help = "Create demo doctors, schedules and two demo accounts. Idempotent."
+    help = "Create demo doctors, schedules, two demo accounts and a few busy days. Idempotent."
 
     @transaction.atomic
     def handle(self, *args, **options):
@@ -50,6 +51,7 @@ class Command(BaseCommand):
 
         if not patient.appointments.exists():
             self._sample_appointments(patient)
+        refresh_demo_visits()
 
         self.stdout.write(self.style.SUCCESS(
             f"Demo data ready. Log in as patient / {password} or staff / {password}."
@@ -73,8 +75,8 @@ class Command(BaseCommand):
         for doctor, start in zip(Doctor.objects.all()[:2], [time(10, 0), time(18, 0)]):
             slots = doctor.available_slots(day)
             if start in slots:
-                end = (datetime.combine(day, start) + timedelta(minutes=doctor.slot_minutes)).time()
                 Appointment.objects.create(
-                    doctor=doctor, patient=patient, date=day, start_time=start, end_time=end,
+                    doctor=doctor, patient=patient, date=day, start_time=start,
+                    end_time=doctor.visit_end(day, start),
                     reason="Routine check-up",
                 )
