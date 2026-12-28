@@ -17,7 +17,7 @@ Free times are computed, never stored. `Doctor.free_slots_by_day(days)` walks th
 2. The patient submits the form (POST, CSRF-protected, login required). The view calls `booking.services.book_appointment`, which holds all the booking rules.
 3. Inside one transaction, the service:
    - checks the date is inside the booking window (`BOOKING_WINDOW_DAYS`),
-   - locks the doctor row with `SELECT ... FOR UPDATE`, so concurrent bookings for the same doctor run one after another,
+   - locks the patient row and then the doctor row with `SELECT ... FOR UPDATE`, so concurrent bookings by the same patient or for the same doctor run one after another (always in that order, so two bookings can't deadlock),
    - checks the slot is still free and that the patient has no other booking that overlaps it (visits differ in length, so the check compares start and end),
    - inserts the appointment. If the database's unique constraint rejects it, the `IntegrityError` becomes a friendly "that time was just taken" message.
 4. The confirmation email is queued with `transaction.on_commit`, so no email is sent for a booking that rolled back.
@@ -25,7 +25,7 @@ Free times are computed, never stored. `Doctor.free_slots_by_day(days)` walks th
 
 ### Reminders
 
-`send_due_reminders` finds booked appointments that start within `REMINDER_HOURS_AHEAD` and have no `reminder_sent_at`. It sends each email, then marks the row with a conditional `UPDATE ... WHERE reminder_sent_at IS NULL`, so two overlapping runs can't both send. A failed send leaves the row unmarked and it is retried on the next run.
+`send_due_reminders` finds booked appointments that start within `REMINDER_HOURS_AHEAD` and have no `reminder_sent_at`. It claims each visit with a conditional `UPDATE ... WHERE status = 'booked' AND reminder_sent_at IS NULL` and only then sends the email, so two overlapping runs can't both send. A failed send clears the mark and it is retried on the next run. If the process dies between the two steps, that one reminder is lost, which is better than emailing a patient twice.
 
 The same function is triggered three ways, depending on where the app runs:
 
