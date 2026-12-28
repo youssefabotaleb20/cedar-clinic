@@ -16,8 +16,8 @@ The home page is a slice of cedar trunk that works as a clock: one ring per doct
 
 - **Trunk-slice dial.** Every doctor's free times for the day on one 12-hour face, drawn as SVG with no libraries. Click or drag to pick, or use the arrow keys. The same dial sits on the appointment card and stays in step with the time buttons.
 - **Slot booking.** Free times come from each doctor's weekly working hours and visit length. Slots that are already booked or in the past are hidden.
-- **No double booking, enforced by MySQL.** A unique index on `(doctor, date, start_time, holds_slot)` blocks two active bookings for one slot even under concurrent requests. When an appointment is cancelled, `holds_slot` becomes `NULL`, so the slot can be booked again. MySQL has no partial indexes, which is why the design uses a nullable column instead. The booking service also locks the doctor row with `SELECT ... FOR UPDATE`. A patient can't hold two visits that overlap, even with different doctors.
-- **Email flow.** Confirmation on booking, a notice on cancellation, and a reminder about 24 hours before the visit. `send_reminders` is idempotent, and a failed send is retried on the next run.
+- **No double booking, enforced by MySQL.** A unique index on `(doctor, date, start_time, holds_slot)` blocks two active bookings for one slot even under concurrent requests. When an appointment is cancelled, `holds_slot` becomes `NULL`, so the slot can be booked again. MySQL has no partial indexes, which is why the design uses a nullable column instead. The booking service also locks the patient and doctor rows with `SELECT ... FOR UPDATE`. A patient can't hold two visits that overlap, even with different doctors or when both requests arrive at the same moment.
+- **Email flow.** Confirmation on booking, a notice on cancellation, and a reminder about 24 hours before the visit. `send_reminders` is idempotent, even when two runs overlap, and a failed send is retried on the next run.
 - **Patient accounts.** Sign up, log in, see upcoming visits and history, and cancel a visit.
 - **Front desk dashboard.** A timeline of the day with a line at the current time, and a list with booked, completed, no-show and cancelled counts, plus one-click status changes.
 - **Django admin.** Doctors with inline working hours, appointment search and filters, and bulk actions (complete, no-show, cancel and notify).
@@ -110,7 +110,7 @@ python manage.py migrate && python manage.py seed_demo && python manage.py runse
 DJANGO_TESTING=1 python manage.py test
 ```
 
-52 tests cover slot generation, double booking (service and database constraint), overlapping visits, cancelling and re-booking, the booking window, the reminder window and idempotency, retry after a mail failure, permissions, the cron endpoint, sign-up redirects, odd dates in URLs, the made-up demo visits, and the views.
+55 tests cover slot generation, double booking (service and database constraint), overlapping visits, cancelling and re-booking, the booking window, the reminder window and idempotency, retry after a mail failure, permissions, the cron endpoint, sign-up redirects, odd dates in URLs, the made-up demo visits, and the views.
 
 GitHub Actions (`.github/workflows/ci.yml`) runs four jobs on every push:
 

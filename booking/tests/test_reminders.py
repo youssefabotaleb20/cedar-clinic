@@ -7,6 +7,7 @@ from django.core.management import call_command
 from django.test import TestCase, override_settings
 from django.utils import timezone
 
+from booking.emails import send_reminder
 from booking.models import Appointment
 from booking.services import appointments_due_for_reminder, send_due_reminders
 
@@ -57,6 +58,31 @@ class ReminderTests(TestCase):
         appt.refresh_from_db()
         self.assertIsNone(appt.reminder_sent_at)
         self.assertEqual(send_due_reminders(now), 1)
+
+    def test_overlapping_runs_send_one_email(self):
+        self.book()
+        now = at(self.day - timedelta(days=1), 12)
+        second_run = []
+
+        def send_while_another_run_starts(appointment):
+            if not second_run:
+                second_run.append(None)
+                second_run[0] = send_due_reminders(now)
+            return send_reminder(appointment)
+
+        with mock.patch("booking.services.send_reminder", side_effect=send_while_another_run_starts):
+            first_run = send_due_reminders(now)
+        self.assertEqual((first_run, second_run), (1, [0]))
+        self.assertEqual(len(mail.outbox), 1)
+
+    def test_visit_cancelled_during_the_run_gets_no_reminder(self):
+        appt = self.book()
+        now = at(self.day - timedelta(days=1), 12)
+        due = appointments_due_for_reminder(now)
+        appt.cancel()
+        with mock.patch("booking.services.appointments_due_for_reminder", return_value=due):
+            self.assertEqual(send_due_reminders(now), 0)
+        self.assertEqual(len(mail.outbox), 0)
 
     def test_management_command_reports_count(self):
         out = StringIO()

@@ -3,6 +3,7 @@
 from datetime import date, time, timedelta
 
 from django.conf import settings
+from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
@@ -25,6 +26,9 @@ def book_appointment(*, patient, doctor: Doctor, day: date, start: time, reason:
     if not first_day <= day <= last_day:
         raise BookingError("That date is outside the booking window.")
 
+    # Lock the patient row so two requests from the same patient are serialised, even for
+    # different doctors. Always patient first, then doctor, so bookings can't deadlock.
+    get_user_model().objects.select_for_update().get(pk=patient.pk)
     # Lock the doctor row so two requests for the same doctor are serialised.
     # The unique constraint on Appointment is the final guard if this is bypassed.
     doctor = Doctor.objects.select_for_update().get(pk=doctor.pk, is_active=True)
@@ -76,11 +80,15 @@ def appointments_due_for_reminder(now=None):
 def send_due_reminders(now=None) -> int:
     sent = 0
     for appointment in appointments_due_for_reminder(now):
-        if not send_reminder(appointment):
-            continue  # No email address or SMTP failure: retried on the next run.
-        # Conditional update so two overlapping runs can't both mark and resend.
-        Appointment.objects.filter(pk=appointment.pk, reminder_sent_at__isnull=True).update(
-            reminder_sent_at=timezone.now()
-        )
-        sent += 1
+        # Claim the visit before sending, so only one of two overlapping runs emails the patient.
+        claimed = Appointment.objects.filter(
+            pk=appointment.pk, status=Appointment.Status.BOOKED, reminder_sent_at__isnull=True
+        ).update(reminder_sent_at=timezone.now())
+        if not claimed:
+            continue  # Another run has it, or the visit was cancelled in the meantime.
+        if send_reminder(appointment):
+            sent += 1
+        else:
+            # No email address or SMTP failure: give it back so the next run retries.
+            Appointment.objects.filter(pk=appointment.pk).update(reminder_sent_at=None)
     return sent

@@ -1,9 +1,10 @@
 from datetime import time, timedelta
+from threading import Barrier, Thread
 from unittest import mock
 
 from django.core import mail
-from django.db import IntegrityError, transaction
-from django.test import TestCase
+from django.db import IntegrityError, connection, transaction
+from django.test import TestCase, TransactionTestCase, skipUnlessDBFeature
 from django.utils import timezone
 
 from booking.models import Appointment
@@ -106,3 +107,33 @@ class BookingTests(TestCase):
                 self.captureOnCommitCallbacks(execute=True):
             appt = book_appointment(patient=self.patient, doctor=self.doctor, day=tomorrow(), start=time(10, 0))
         self.assertEqual(appt.status, Appointment.Status.BOOKED)
+
+
+@skipUnlessDBFeature("has_select_for_update")
+class SimultaneousBookingTests(TransactionTestCase):
+    """Needs real row locks, so it runs on MySQL and TiDB in CI and is skipped on SQLite."""
+
+    def test_patient_cannot_book_two_doctors_at_the_same_moment(self):
+        patient = make_patient()
+        doctors = [make_doctor("First"), make_doctor("Second")]
+        start_together = Barrier(len(doctors), timeout=10)
+        results = []
+
+        def book(doctor):
+            try:
+                start_together.wait()
+                book_appointment(patient=patient, doctor=doctor, day=tomorrow(), start=time(10, 0))
+                results.append("booked")
+            except Exception as exc:
+                results.append(str(exc))
+            finally:
+                connection.close()
+
+        threads = [Thread(target=book, args=(doctor,)) for doctor in doctors]
+        for thread in threads:
+            thread.start()
+        for thread in threads:
+            thread.join()
+
+        self.assertCountEqual(results, ["booked", "You already have another appointment at that time."])
+        self.assertEqual(Appointment.objects.filter(patient=patient).count(), 1)
